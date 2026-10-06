@@ -6,6 +6,7 @@ Migrated from Flask to FastAPI.
 """
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +21,25 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan: startup and shutdown events."""
+    # Startup
+    logger.info("SignSpeak AI backend starting up")
+    logger.info("CORS origins: %s", settings.cors_origins_list)
+    logger.info("Camera resolution: %dx%d", settings.CAMERA_WIDTH, settings.CAMERA_HEIGHT)
+
+    yield
+
+    # Shutdown: ensure camera and workers are cleaned up
+    logger.info("SignSpeak AI backend shutting down")
+    from .services import detection_service
+
+    detection_service.stop_camera()
+    logger.info("Shutdown complete")
+
+
 # Create FastAPI application
 app = FastAPI(
     title="SignSpeak AI",
@@ -31,6 +51,7 @@ app = FastAPI(
     version="2.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # CORS middleware - configured from environment variables

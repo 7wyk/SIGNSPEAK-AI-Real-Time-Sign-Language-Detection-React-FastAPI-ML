@@ -33,11 +33,12 @@ To make technology accessible for everyone by providing seamless, real-time sign
 ## ✨ Key Features
 
 ### 🎥 Real-Time Sign Language Detection
-- **Live Video Processing**: Captures webcam feed at ~30 FPS for smooth detection
-- **Hand Landmark Tracking**: Uses MediaPipe Holistic to track 21 landmarks on each hand (42 total)
-- **Bilateral Detection**: Supports both left and right hand gesture recognition
+- **Live Video Processing**: Captures webcam feed at ~30 FPS via producer/consumer threading architecture
+- **Hand Landmark Tracking**: Uses MediaPipe HandLandmarker (Tasks API) to track 21 landmarks on each hand (42 total)
+- **Bilateral Detection**: Supports both left and right hand gesture recognition (one-handed signs also supported)
 - **Stability Algorithm**: Implements a stability threshold (5 consecutive frames) to prevent false positives
 - **Visual Feedback**: Draws hand landmarks and connections on video feed in real-time
+- **Non-blocking Pipeline**: Camera capture, ML inference, and video streaming run on separate threads
 
 ### 🌐 Multilingual Translation
 - **Supported Languages**: Hindi (हिंदी), Kannada (ಕನ್ನಡ), Malayalam (മലയാളം)
@@ -60,13 +61,25 @@ To make technology accessible for everyone by providing seamless, real-time sign
 ## 🏗️ Technical Architecture
 
 ```
-React/Vite Frontend (port 3000/5173)
-        ↓ Axios REST API
+React/Vite Frontend (port 3000)
+        ↓ Axios REST API (polling /get_prediction every 100ms)
+        ↓ MJPEG stream via <img src="/video_feed">
 FastAPI Backend (port 8000)
         ↓
-OpenCV + MediaPipe + Scikit-learn
+┌─────────────────────────────────────────────┐
+│  Camera Thread (continuous capture at HW FPS)│
+│        ↓ latest frame                        │
+│  Inference Worker Thread                     │
+│        ↓ MediaPipe HandLandmarker            │
+│        ↓ 168-feature extraction              │
+│        ↓ StandardScaler + RandomForest       │
+│        ↓ stability filtering                 │
+│  MJPEG Generator (~30 FPS)                   │
+└─────────────────────────────────────────────┘
         ↓
 Prediction → React UI → Web Speech API
+        ↓
+Translation (googletrans) → Translated Speech
 ```
 
 ### High-Level Architecture
@@ -178,8 +191,8 @@ Prediction → React UI → Web Speech API
 | **PyJWT** | JWT token handling |
 | **passlib + bcrypt** | Password hashing |
 | **OpenCV** | Video capture and processing |
-| **MediaPipe** | Hand landmark detection |
-| **Scikit-learn** | ML classification |
+| **MediaPipe** (Tasks API) | Hand landmark detection (HandLandmarker) |
+| **Scikit-learn 1.6.1** | ML classification (Pipeline: StandardScaler + RandomForest) |
 | **googletrans** | Text translation |
 
 ### Frontend
@@ -196,7 +209,7 @@ Prediction → React UI → Web Speech API
 
 ## 💻 System Requirements
 
-- Python 3.11+
+- Python 3.12+ (MediaPipe Tasks API requires 3.12+)
 - Node.js 18+
 - Webcam (for detection features)
 - pip (Python package manager)
@@ -256,7 +269,7 @@ npm run dev
 ### 5. Access the Application
 | Service | URL |
 |---|---|
-| **Frontend** | http://localhost:5173 or http://localhost:3000 |
+| **Frontend** | http://localhost:3000 |
 | **Backend API** | http://localhost:8000 |
 | **Swagger UI (API Docs)** | http://localhost:8000/docs |
 | **ReDoc (API Docs)** | http://localhost:8000/redoc |
@@ -354,13 +367,19 @@ FastAPI provides automatic interactive API documentation:
 ## 🧠 Machine Learning Model
 
 - **Model File**: `body_language.pkl`
-- **Framework**: Scikit-learn classifier
+- **Pipeline**: `StandardScaler → RandomForestClassifier(max_depth=10, n_jobs=-1)`
+- **Framework**: Scikit-learn 1.6.1
+- **Recognized Signs**: `bye`, `deaf`, `hello`, `i love you`, `me`, `no`, `sorry`, `thank you`, `what`, `where`, `why`, `yes`
 - **Features**: 168 total (84 per hand × 2 hands)
   - 21 landmarks per hand
   - 4 values per landmark (x, y, z, visibility)
-- **Stability**: 5 consecutive identical predictions required
-- **Input**: MediaPipe Holistic hand landmarks
-- **Resolution**: 640×480 at ~30 FPS
+  - Feature columns: `right_hand_0_x`, `right_hand_0_y`, ..., `left_hand_20_v`
+  - Order: right hand (84) + left hand (84)
+- **One-handed support**: Missing hand is zero-filled (84 zeros)
+- **Stability**: 5 consecutive identical predictions required before acceptance
+- **Input**: MediaPipe HandLandmarker (Tasks API) landmarks
+- **Camera**: 640×480 via DirectShow (`CAP_DSHOW`)
+- **Video stream**: ~30 FPS MJPEG
 
 ---
 
@@ -393,7 +412,8 @@ All configuration is via environment variables in `backend/.env`:
 - On Windows, the app uses `CAP_DSHOW` backend
 
 ### mediapipe installation issues
-- Requires Python 3.11+
+- Requires Python 3.12+ (mediapipe 0.10.35 uses the Tasks API; `mp.solutions.holistic` is removed)
+- The backend uses `hand_landmarker.task` model file in the `backend/` directory
 - On some systems: `pip install mediapipe --no-cache-dir`
 
 ### googletrans errors
@@ -419,7 +439,3 @@ All configuration is via environment variables in `backend/.env`:
 ## 📄 License
 
 This project is for educational purposes.
-
-backend\venv\Scripts\Activate.ps1
-
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000

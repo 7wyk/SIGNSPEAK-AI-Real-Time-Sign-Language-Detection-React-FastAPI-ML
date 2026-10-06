@@ -49,7 +49,13 @@ async def stop_detection():
     },
 )
 async def video_feed():
-    """Stream processed video frames as MJPEG."""
+    """
+    Stream processed video frames as MJPEG.
+
+    The generator is synchronous (uses time.sleep for frame pacing).
+    FastAPI/Starlette automatically runs sync generators in a threadpool,
+    so this does NOT block the event loop.
+    """
     return StreamingResponse(
         detection_service.generate_frames(),
         media_type="multipart/x-mixed-replace; boundary=frame",
