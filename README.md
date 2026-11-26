@@ -1,441 +1,255 @@
-# SignSpeak AI - Real-Time Sign Language Translation System
+# SignSpeak AI
 
-![SignSpeak AI](https://img.shields.io/badge/AI-Powered-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green) ![MediaPipe](https://img.shields.io/badge/MediaPipe-0.10+-orange) ![Python](https://img.shields.io/badge/Python-3.12-yellow) ![React](https://img.shields.io/badge/React-18-61dafb)
+Real-time **250-class American Sign Language** recognition with a pretrained
+Transformer, multilingual translation (English → Hindi / Kannada / Malayalam),
+text-to-speech and a feedback form. React + Vite frontend, FastAPI backend, deployable
+on Vercel (frontend) and Render (backend).
 
-## 📋 Table of Contents
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [Technical Architecture](#technical-architecture)
-- [Technology Stack](#technology-stack)
-- [System Requirements](#system-requirements)
-- [Installation](#installation)
-- [Project Structure](#project-structure)
-- [API Endpoints](#api-endpoints)
-- [API Documentation](#api-documentation)
-- [Machine Learning Model](#machine-learning-model)
-- [Frontend Features](#frontend-features)
-- [Security Features](#security-features)
-- [Configuration](#configuration)
-- [Troubleshooting](#troubleshooting)
-- [Contributing](#contributing)
+There is **no authentication** — the app is fully public.
 
 ---
 
-## 🎯 Overview
+## Architecture
 
-**SignSpeak AI** is a real-time sign language translation system powered by artificial intelligence. The application uses computer vision and machine learning to detect hand gestures through a webcam, recognize sign language patterns, and translate them into text with multilingual support. This accessibility-first solution aims to break communication barriers for the deaf and hard-of-hearing community.
+```
+Browser (React + Vite, Vercel)
+  ├── getUserMedia()  → <video> preview (local)
+  ├── <canvas>        → JPEG frames (~14 FPS, 640×480)
+  │
+  ├── POST /detection/session ─────────────► short-lived single-use ticket
+  ├── WS   /ws/detection?ticket=… ────────► frames in, prediction events out
+  ├── POST /translate ────────────────────► English → hi / kn / ml
+  └── POST /feedback ─────────────────────► public JSON storage
 
-### Mission
-To make technology accessible for everyone by providing seamless, real-time sign language translation that enables effective communication between sign language users and non-signers.
+FastAPI backend (Render, CPU)
+  ├── OpenCV decode + horizontal mirror (matches the original demo)
+  ├── MediaPipe Tasks: hands (2) + face (76 landmarks) + pose (12 landmarks)
+  ├── 390 features per frame → 64-frame sliding window
+  ├── Pretrained SignTransformer (torch, eval + inference_mode, loaded once)
+  └── Per-session stability filter → accepted words → sentence
+```
+
+The webcam is **only** accessed by the browser. The backend never opens a camera
+device, so it runs unchanged on Render.
 
 ---
 
-## ✨ Key Features
+## Model
 
-### 🎥 Real-Time Sign Language Detection
-- **Live Video Processing**: Captures webcam feed at ~30 FPS via producer/consumer threading architecture
-- **Hand Landmark Tracking**: Uses MediaPipe HandLandmarker (Tasks API) to track 21 landmarks on each hand (42 total)
-- **Bilateral Detection**: Supports both left and right hand gesture recognition (one-handed signs also supported)
-- **Stability Algorithm**: Implements a stability threshold (5 consecutive frames) to prevent false positives
-- **Visual Feedback**: Draws hand landmarks and connections on video feed in real-time
-- **Non-blocking Pipeline**: Camera capture, ML inference, and video streaming run on separate threads
+| Item | Value |
+|------|-------|
+| Checkpoint | `backend/app/ml/asl_transformer/sign_transformer_best.pth` |
+| Class map | `backend/app/ml/asl_transformer/label_map_transformer.json` |
+| Classes | 250 (order preserved exactly, never re-sorted) |
+| Features / frame | 390 = hands 126 + face 228 + pose 36 |
+| Sequence length | 64 frames |
+| Architecture | Transformer encoder, mean+max pooling |
+| `d_model` / heads / layers / FF | 256 / 8 / 4 / 512 |
+| Dropout | 0.3 |
 
-### 🌐 Multilingual Translation
-- **Supported Languages**: Hindi (हिंदी), Kannada (ಕನ್ನಡ), Malayalam (മലയാളം)
-- **Google Translate Integration**: Real-time text translation via googletrans
-- **Text-to-Speech**: Browser-based speech synthesis for translated text
+Feature extraction is a direct port of the upstream
+`ASL-translator-main/.../src/live_demo_transformer.py`:
 
-### 🔐 User Authentication
-- **JWT-based Authentication**: Secure token-based auth with 24-hour expiration
-- **Password Security**: bcrypt hashing with transparent migration from legacy passwords
-- **Protected Routes**: Detection features require authentication
+1. Frame is mirrored (`cv2.flip(frame, 1)`) — same as the original demo.
+2. Hands are written as `[left 21×3][right 21×3]` using MediaPipe handedness labels;
+   a missing hand leaves 63 zeros.
+3. 76 fixed face indices × 3 → 228 values.
+4. 12 fixed pose indices × 3 → 36 values.
+5. Missing detections are zero-filled *in place* (never re-ordered).
+6. Predictions start at 10 buffered frames, zero-padded to 64; longer buffers are
+   centre-cropped.
+7. A label is accepted only when it is top-1, above 0.3 confidence, and stable for
+   25 consecutive frames — identical to the original demo.
 
-### 🎨 Modern Frontend
-- **React 18** with Vite for fast development
-- **Framer Motion** animations
-- **Tailwind CSS** styling
-- **Responsive Design** for all screen sizes
+The upstream project (`ASL-translator-main/`) is left untouched and its licence is
+preserved in `backend/app/ml/asl_transformer/LICENSE.ASL-translator`.
 
 ---
 
-## 🏗️ Technical Architecture
+## Project layout
 
 ```
-React/Vite Frontend (port 3000)
-        ↓ Axios REST API (polling /get_prediction every 100ms)
-        ↓ MJPEG stream via <img src="/video_feed">
-FastAPI Backend (port 8000)
-        ↓
-┌─────────────────────────────────────────────┐
-│  Camera Thread (continuous capture at HW FPS)│
-│        ↓ latest frame                        │
-│  Inference Worker Thread                     │
-│        ↓ MediaPipe HandLandmarker            │
-│        ↓ 168-feature extraction              │
-│        ↓ StandardScaler + RandomForest       │
-│        ↓ stability filtering                 │
-│  MJPEG Generator (~30 FPS)                   │
-└─────────────────────────────────────────────┘
-        ↓
-Prediction → React UI → Web Speech API
-        ↓
-Translation (googletrans) → Translated Speech
+backend/
+  app/
+    ml/asl_transformer/       model.py, feature_extraction.py, inference.py,
+                              prediction_manager.py, checkpoint + label map
+    routes/                   detection.py (HTTP + WebSocket), translation.py, feedback.py
+    services/                 detection_service.py, session_service.py,
+                              translation_service.py, feedback_service.py
+    config.py  schemas.py  main.py
+  mediapipe/                  hand / face / pose .task models
+  tests/                      pytest suite (47 tests)
+  legacy/                     archived pickle/JWT-era code (not imported)
+frontend/
+  src/
+    components/  hooks/useDetectionSocket.js  pages/  services/  utils/
+  vercel.json                 SPA rewrites
+render.yaml                   Render blueprint for the backend
+ASL-translator-main/          original upstream project (reference only)
+legacy_flask/                 archived Flask-era files (not used)
 ```
 
-### High-Level Architecture
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│                     REACT FRONTEND                           │
-│  (Vite + React 18 + Tailwind CSS + Framer Motion)           │
-│                                                              │
-│  ┌─────────┐  ┌──────────┐  ┌───────────┐  ┌────────────┐  │
-│  │ Landing │  │  Login /  │  │ Detection │  │  Feedback   │  │
-│  │  Page   │  │ Register │  │   Page    │  │    Page     │  │
-│  └─────────┘  └──────────┘  └───────────┘  └────────────┘  │
-│       │             │             │               │          │
-│       └─────────────┴──────┬──────┴───────────────┘          │
-│                            │                                 │
-│                    Axios HTTP Client                         │
-│                   (Bearer JWT Auth)                          │
-└────────────────────────────┬─────────────────────────────────┘
-                             │ REST API (JSON + MJPEG)
-                             ▼
-┌──────────────────────────────────────────────────────────────┐
-│                    FASTAPI BACKEND                            │
-│              (Uvicorn ASGI Server, Port 8000)                │
-│                                                              │
-│  ┌──────────────────────────────────────────────────────┐   │
-│  │                    ROUTES LAYER                       │   │
-│  │  /register  /login  /start_detection  /stop_detection│   │
-│  │  /video_feed  /get_prediction  /translate  /feedback  │   │
-│  └──────────────────────┬───────────────────────────────┘   │
-│                         │                                    │
-│  ┌──────────────────────▼───────────────────────────────┐   │
-│  │                  SERVICES LAYER                       │   │
-│  │  UserService  DetectionService  TranslationService    │   │
-│  │                FeedbackService                        │   │
-│  └──────────────────────┬───────────────────────────────┘   │
-│                         │                                    │
-│  ┌──────────────────────▼───────────────────────────────┐   │
-│  │                   ML PIPELINE                         │   │
-│  │  OpenCV → MediaPipe HandLandmarker → Feature Vector  │   │
-│  │  → scikit-learn RandomForest → Stable Prediction      │   │
-│  └──────────────────────────────────────────────────────┘   │
-│                                                              │
-│  ┌─────────────┐  ┌──────────────┐  ┌────────────────────┐  │
-│  │ JWT Auth    │  │ CORS Middle- │  │ Pydantic Schemas   │  │
-│  │ (PyJWT+     │  │ ware         │  │ (Request/Response   │  │
-│  │  bcrypt)    │  │              │  │  Validation)        │  │
-│  └─────────────┘  └──────────────┘  └────────────────────┘  │
-└──────────────────────────────────────────────────────────────┘
-                             │
-                             ▼
-┌──────────────────────────────────────────────────────────────┐
-│                      DATA LAYER                              │
-│   users.json    feedback.json    body_language.pkl            │
-│   (User DB)     (Feedback DB)   (Trained ML Model)           │
-└──────────────────────────────────────────────────────────────┘
-```
-
-### Data Flow — Detection Pipeline
-
-```
-1. User clicks "Start Detection"
-       │
-2. POST /start_detection (JWT required)
-       │
-3. Backend opens webcam via OpenCV (640×480, ~30 FPS)
-       │
-4. Frontend <img src="/video_feed"> starts MJPEG stream
-       │
-5. For each frame:
-   ┌──────────────────────────────────────────────────┐
-   │  OpenCV captures BGR frame                        │
-   │       ↓                                           │
-   │  Convert BGR → RGB                                │
-   │       ↓                                           │
-   │  MediaPipe HandLandmarker detects hands           │
-   │       ↓                                           │
-   │  Extract 21 landmarks × 4 values × 2 hands       │
-   │  = 168-dimensional feature vector                 │
-   │       ↓                                           │
-   │  scikit-learn RandomForest predicts sign label    │
-   │       ↓                                           │
-   │  Stability check: 5 consecutive same predictions  │
-   │       ↓                                           │
-   │  If stable → update current_prediction            │
-   │       ↓                                           │
-   │  Draw landmarks + label on frame                  │
-   │       ↓                                           │
-   │  Encode as JPEG → yield as MJPEG frame            │
-   └──────────────────────────────────────────────────┘
-       │
-6. Frontend polls GET /get_prediction every 100ms
-       │
-7. Prediction displayed in React UI
-       │
-8. Web Speech API speaks the prediction aloud
-       │
-9. User can translate via POST /translate (googletrans)
 ---
 
-## 🛠️ Technology Stack
+## Local development
 
 ### Backend
-| Technology | Purpose |
-|---|---|
-| **FastAPI** | Web framework (async, auto-docs) |
-| **Uvicorn** | ASGI server |
-| **Pydantic** | Request/response validation |
-| **PyJWT** | JWT token handling |
-| **passlib + bcrypt** | Password hashing |
-| **OpenCV** | Video capture and processing |
-| **MediaPipe** (Tasks API) | Hand landmark detection (HandLandmarker) |
-| **Scikit-learn 1.6.1** | ML classification (Pipeline: StandardScaler + RandomForest) |
-| **googletrans** | Text translation |
 
-### Frontend
-| Technology | Purpose |
-|---|---|
-| **React 18** | UI framework |
-| **Vite** | Build tool |
-| **Tailwind CSS** | Styling |
-| **Axios** | HTTP client |
-| **Framer Motion** | Animations |
-| **React Router** | Client-side routing |
-
----
-
-## 💻 System Requirements
-
-- Python 3.12+ (MediaPipe Tasks API requires 3.12+)
-- Node.js 18+
-- Webcam (for detection features)
-- pip (Python package manager)
-
----
-
-## 🚀 Installation
-
-### 1. Clone the Repository
-```bash
-git clone https://github.com/yourusername/Signspeak-AI.git
-cd Signspeak-AI
-```
-
-### 2. Backend Setup
 ```bash
 cd backend
-
-# Create virtual environment
 python -m venv venv
-
-# Activate virtual environment
-# Windows:
-venv\Scripts\activate
-# macOS/Linux:
-source venv/bin/activate
-
-# Install dependencies
+# Windows: venv\Scripts\activate    macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
 
-# Configure environment variables
-cp .env.example .env
-# Edit .env with your settings (especially JWT_SECRET_KEY)
+# CPU-only PyTorch (if the "+cpu" pin is not resolved by your platform):
+# pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+
+uvicorn app.main:app --reload --port 8000
 ```
 
-### 3. Frontend Setup
+Health check: <http://localhost:8000/health> · Docs: <http://localhost:8000/docs>
+
+### Frontend
+
 ```bash
 cd frontend
 npm install
+npm run dev          # http://localhost:3000
 ```
 
-### 4. Run the Application
+`frontend/.env` (see `.env.example`):
 
-**Start Backend** (from project root):
+```env
+VITE_API_BASE_URL=http://localhost:8000
+VITE_APP_NAME=SignSpeak AI
+```
+
+Open <http://localhost:3000/detection>, click **Start Detection**, allow the camera,
+hold a sign until the buffer bar fills and the word is accepted.
+
+---
+
+## API
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/` | Service info |
+| GET | `/health` | Status, model loaded, class count, active sessions |
+| POST | `/detection/session` | Issue a single-use WebSocket ticket (`expires_in`, `ws_url`) |
+| GET | `/detection/status` | Active / max sessions |
+| WS | `/ws/detection?ticket=…` | Binary JPEG frames up, JSON prediction events down |
+| POST | `/translate` | `{text, language}` → `{success, translated_text}` |
+| POST | `/feedback` | `{feedback}` → `{success, message}` |
+
+### WebSocket protocol
+
+Client → server:
+
+* **binary**: a JPEG/PNG frame (max 400 KB, max 640 px wide).
+* **text JSON** control messages: `{"action":"clear"}`, `{"action":"clear_sentence"}`,
+  `{"action":"set_sentence","text":"…"}`, `{"action":"add_space"}`,
+  `{"action":"remove_last_word"}`.
+
+Server → client:
+
+```jsonc
+{"type":"ready","classes":250,"seq_len":64,"buffer_size":64}
+{"type":"prediction","sign":"hello","confidence":0.87,
+ "top":[{"sign":"hello","confidence":0.87}, …],
+ "status":"predicting","buffer_fill":1.0,"sentence":"hello mom","accepted":"mom"}
+{"type":"sentence","sentence":"…"}          // answer to a control message
+{"type":"error","message":"…"}
+```
+
+Close codes: `4401` invalid/expired ticket, `4429` capacity reached, `4408` session
+timeout, `1011` engine unavailable.
+
+---
+
+## Deployment
+
+### Backend → Render
+
+1. New **Web Service** → this repository.
+2. **Root Directory**: `backend`
+3. **Build Command**: `pip install -r requirements.txt`
+4. **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+5. **Health Check Path**: `/health`
+6. Instance type: **Starter or larger** — MediaPipe + PyTorch exceed the 512 MB free
+   instance and the free tier sleeps, which drops WebSockets.
+7. Environment variables:
+   * `PYTHON_VERSION=3.12.10`
+   * `CORS_ORIGINS=https://your-frontend.vercel.app`
+   * optional: `MAX_CONCURRENT_SESSIONS`, `FEEDBACK_FILE`, `ENVIRONMENT`
+
+WebSockets are supported natively on Render; no extra configuration is required.
+The `sign_transformer_best.pth` checkpoint (9.4 MB) and the three `.task` models
+(17 MB) are committed, so the build does not download them.
+
+`render.yaml` at the repository root can also be used as a Blueprint.
+
+### Frontend → Vercel
+
+1. Import the repository, **Root Directory**: `frontend`.
+2. Framework preset: Vite. Build: `npm run build`. Output: `dist`.
+3. Environment variables:
+   * `VITE_API_BASE_URL=https://your-backend.onrender.com`
+   * `VITE_APP_NAME=SignSpeak AI`
+   * optional `VITE_WS_BASE_URL` (defaults to `VITE_API_BASE_URL` with ws/wss)
+4. `frontend/vercel.json` rewrites all routes to `index.html` for SPA routing.
+
+Set the backend `CORS_ORIGINS` to the exact Vercel production URL (and any preview
+domains you use).
+
+---
+
+## Tests
+
 ```bash
 cd backend
-venv\Scripts\activate
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m pytest -q
 ```
 
-**Start Frontend** (in a separate terminal):
+Last run in this repository: **47 passed**.
+
+Coverage includes checkpoint/architecture/label-map verification, MediaPipe asset
+presence, 390-feature extraction (including blank frames = all zeros, no hand),
+sequence padding/cropping, determinism, top-5 ordering, index→label mapping,
+stability/sentence rules, ticket lifecycle, WebSocket ticket rejection, frame
+decoding, invalid and oversized frames, control messages, session-slot release,
+translation (mocked upstream), feedback validation and CORS.
+
 ```bash
 cd frontend
-npm run dev
-```
-
-### 5. Access the Application
-| Service | URL |
-|---|---|
-| **Frontend** | http://localhost:3000 |
-| **Backend API** | http://localhost:8000 |
-| **Swagger UI (API Docs)** | http://localhost:8000/docs |
-| **ReDoc (API Docs)** | http://localhost:8000/redoc |
-
----
-
-## 📁 Project Structure
-
-```
-Signspeak-AI/
-├── backend/
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py              # FastAPI application entry point
-│   │   ├── config.py            # Pydantic Settings configuration
-│   │   ├── security.py          # JWT & password hashing
-│   │   ├── dependencies.py      # Auth dependency injection
-│   │   ├── schemas.py           # Pydantic request/response models
-│   │   ├── routes/
-│   │   │   ├── auth.py          # /register, /login
-│   │   │   ├── detection.py     # /start_detection, /stop_detection, /video_feed, /get_prediction
-│   │   │   ├── translation.py   # /translate
-│   │   │   └── feedback.py      # /feedback
-│   │   └── services/
-│   │       ├── user_service.py       # User CRUD operations
-│   │       ├── feedback_service.py   # Feedback storage
-│   │       ├── detection_service.py  # ML pipeline & camera management
-│   │       └── translation_service.py
-│   ├── tests/
-│   │   └── test_api.py
-│   ├── requirements.txt
-│   ├── .env
-│   └── .env.example
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx
-│   │   ├── context/AuthContext.jsx
-│   │   ├── services/api.js
-│   │   ├── hooks/usePrediction.js
-│   │   ├── pages/
-│   │   │   ├── Landing.jsx
-│   │   │   ├── Login.jsx
-│   │   │   ├── Register.jsx
-│   │   │   ├── Detection.jsx
-│   │   │   └── Feedback.jsx
-│   │   └── components/
-│   │       └── ProtectedRoute.jsx
-│   ├── .env
-│   └── package.json
-├── body_language.pkl            # Trained ML model
-├── users.json                   # User storage
-├── feedback.json                # Feedback storage
-└── README.md
+npm run build     # production build
 ```
 
 ---
 
-## 🔌 API Endpoints
+## Security / limits
 
-### Public Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | API info and status |
-| `POST` | `/register` | Register new user |
-| `POST` | `/login` | Login and get JWT token |
-| `POST` | `/feedback` | Submit feedback |
-
-### Protected Endpoints (require JWT)
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/start_detection` | Start webcam and detection |
-
-### Detection Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/stop_detection` | Stop detection |
-| `GET` | `/video_feed` | MJPEG video stream |
-| `GET` | `/get_prediction` | Current sign prediction |
-| `POST` | `/translate` | Translate text |
+* CORS restricted to configured origins; credentials disabled.
+* Frame size (400 KB), frame dimensions, and processing rate are bounded; only the
+  newest frame per session is kept, so load cannot queue up.
+* At most `MAX_CONCURRENT_SESSIONS` (default 4) detection sessions.
+* WebSocket access requires a single-use, 60-second ticket; sessions expire after
+  15 minutes. No long-lived credentials appear in URLs.
+* Translation and feedback inputs are length-limited; feedback writes are atomic and
+  concurrency-safe.
+* No webcam frames are stored; model assets are not exposed as static files.
+* The keyless Google translation endpoint is used — no API keys or paid services.
 
 ---
 
-## 📖 API Documentation
+## Known limitations
 
-FastAPI provides automatic interactive API documentation:
-
-- **Swagger UI**: http://localhost:8000/docs — Interactive API explorer
-- **ReDoc**: http://localhost:8000/redoc — Clean API reference
-
----
-
-## 🧠 Machine Learning Model
-
-- **Model File**: `body_language.pkl`
-- **Pipeline**: `StandardScaler → RandomForestClassifier(max_depth=10, n_jobs=-1)`
-- **Framework**: Scikit-learn 1.6.1
-- **Recognized Signs**: `bye`, `deaf`, `hello`, `i love you`, `me`, `no`, `sorry`, `thank you`, `what`, `where`, `why`, `yes`
-- **Features**: 168 total (84 per hand × 2 hands)
-  - 21 landmarks per hand
-  - 4 values per landmark (x, y, z, visibility)
-  - Feature columns: `right_hand_0_x`, `right_hand_0_y`, ..., `left_hand_20_v`
-  - Order: right hand (84) + left hand (84)
-- **One-handed support**: Missing hand is zero-filled (84 zeros)
-- **Stability**: 5 consecutive identical predictions required before acceptance
-- **Input**: MediaPipe HandLandmarker (Tasks API) landmarks
-- **Camera**: 640×480 via DirectShow (`CAP_DSHOW`)
-- **Video stream**: ~30 FPS MJPEG
-
----
-
-## 🔐 Security Features
-
-- **JWT Authentication**: HS256 tokens with 24-hour expiration
-- **Password Hashing**: bcrypt via passlib (with transparent upgrade from legacy plaintext)
-- **CORS**: Restricted to configured frontend origins
-- **Environment Variables**: Secrets stored in `.env` (not committed to git)
-
----
-
-## ⚙️ Configuration
-
-All configuration is via environment variables in `backend/.env`:
-
-| Variable | Default | Description |
-|---|---|---|
-| `JWT_SECRET_KEY` | `your-secret-key-here` | Secret for JWT signing |
-| `JWT_EXPIRATION_HOURS` | `24` | JWT token lifetime |
-| `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Allowed CORS origins |
-
----
-
-## 🔧 Troubleshooting
-
-### Camera not working
-- Ensure no other application is using the webcam
-- Check camera permissions in your OS settings
-- On Windows, the app uses `CAP_DSHOW` backend
-
-### mediapipe installation issues
-- Requires Python 3.12+ (mediapipe 0.10.35 uses the Tasks API; `mp.solutions.holistic` is removed)
-- The backend uses `hand_landmarker.task` model file in the `backend/` directory
-- On some systems: `pip install mediapipe --no-cache-dir`
-
-### googletrans errors
-- The `googletrans==4.0.0rc1` package requires specific pinned dependencies
-- If translation fails, check your internet connection
-
-### CORS errors
-- Verify `CORS_ORIGINS` in `backend/.env` matches your frontend URL
-- Default allows `http://localhost:5173` and `http://localhost:3000`
-
----
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
----
-
-## 📄 License
-
-This project is for educational purposes.
+* Recognized words are **isolated ASL signs**, not a grammatical ASL→English
+  translation. The sentence builder is a practical word accumulator.
+* The 64-frame buffer fills at the rate the backend can process frames (~5–10 fps on
+  CPU), so a word takes a few seconds to be accepted.
+* Feedback is stored in a JSON file. On Render's ephemeral filesystem it resets on
+  deploy/restart; attach a persistent disk (and set `FEEDBACK_FILE`) for durability.
+* Translation relies on Google's public endpoint; it can be rate-limited and returns a
+  clear error message if unavailable.
+* Recognition quality depends on lighting, camera quality and staying inside the
+  gestures the model was trained on (Kaggle "Google ASL Signs", 250 signs).

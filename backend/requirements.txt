@@ -1,49 +1,27 @@
-# FastAPI Framework
+# SignSpeak AI backend - production dependencies (Python 3.10 - 3.12)
+#
+# CPU-only PyTorch wheels come from the PyTorch CPU index; the "+cpu" local version
+# pin guarantees pip selects the CPU build (no ~2.5 GB CUDA wheels on Render).
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# --- Web framework ---
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
 pydantic==2.9.1
 pydantic-settings==2.5.2
 python-multipart==0.0.9
 
-# Authentication & Security
-PyJWT==2.8.0
-passlib[bcrypt]==1.7.4
-bcrypt==4.2.0
+# --- ML / CV ---
+# torch 2.5.1+cpu: CPU inference only, matches the pretrained checkpoint.
+torch==2.5.1+cpu
+numpy==1.26.4
+mediapipe==0.10.35
+# Headless OpenCV is required on servers (no libGL/X11 in container images).
+opencv-python-headless==4.10.0.84
+opencv-contrib-python==4.11.0.86
 
-# Computer Vision & ML
-opencv-python==4.8.1.78
-mediapipe>=0.10.13,<1.0.0
-scikit-learn==1.6.1
-pandas==2.1.4
-numpy>=1.24.4,<2.0.0
+# --- Translation (keyless Google endpoint, used via httpx) ---
+httpx==0.27.2
 
-# Translation
-googletrans==4.0.0rc1
-
-# googletrans dependencies (pinned for compatibility)
-httpx==0.13.3
-httpcore==0.9.1
-h2==3.2.0
-h11==0.9.0
-hpack==3.0.0
-hyperframe==5.2.0
-hstspreload>=2025.1.1
-rfc3986==1.5.0
-chardet==3.0.4
-idna==2.10
-sniffio==1.3.1
-
-# Other dependencies
-joblib==1.5.1
-scipy>=1.15.3
-protobuf>=3.20.3
-certifi>=2025.4.26
-colorama==0.4.6
-six==1.17.0
-threadpoolctl==3.6.0
-pillow>=11.2.1
-pickle-mixin==1.0.2
-sounddevice==0.5.2
-absl-py>=2.3.0
-flatbuffers>=25.2.10
-attrs>=25.3.0
+# --- Tests / tooling (used by backend/tests) ---
+pytest==8.3.3

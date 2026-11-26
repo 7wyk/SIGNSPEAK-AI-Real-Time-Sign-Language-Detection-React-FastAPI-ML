@@ -1,37 +1,20 @@
 import axios from 'axios';
-import { API_BASE_URL, TOKEN_KEY } from '../utils/constants';
+import { API_BASE_URL, WS_BASE_URL } from '../utils/constants';
 
 const api = axios.create({
     baseURL: API_BASE_URL,
     headers: {
         'Content-Type': 'application/json',
     },
+    timeout: 20000,
 });
 
-// Add token to requests
-api.interceptors.request.use((config) => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-});
-
-// Auth API
-export const authAPI = {
-    register: (username, password) =>
-        api.post('/register', { username, password }),
-
-    login: (username, password) =>
-        api.post('/login', { username, password }),
-};
-
-// Detection API
+// Detection API - the browser captures the webcam and streams frames over a
+// WebSocket; the backend only issues the short-lived session ticket.
 export const detectionAPI = {
-    start: () => api.post('/start_detection'),
-    stop: () => api.post('/stop_detection'),
-    getPrediction: () => api.get('/get_prediction'),
-    getVideoFeed: () => `${API_BASE_URL}/video_feed`,
+    createSession: () => api.post('/detection/session'),
+    status: () => api.get('/detection/status'),
+    health: () => api.get('/health'),
 };
 
 // Translation API
@@ -40,10 +23,20 @@ export const translationAPI = {
         api.post('/translate', { text, language }),
 };
 
-// Feedback API
+// Feedback API (public)
 export const feedbackAPI = {
     submit: (feedback) =>
         api.post('/feedback', { feedback }),
+};
+
+/**
+ * Build the WebSocket URL for a detection session ticket.
+ * http(s)://host  ->  ws(s)://host/ws/detection?ticket=...
+ */
+export const buildWebSocketUrl = (ticket) => {
+    const base = WS_BASE_URL.replace(/\/$/, '');
+    const wsBase = base.replace(/^http/i, 'ws');
+    return `${wsBase}/ws/detection?ticket=${encodeURIComponent(ticket)}`;
 };
 
 export default api;

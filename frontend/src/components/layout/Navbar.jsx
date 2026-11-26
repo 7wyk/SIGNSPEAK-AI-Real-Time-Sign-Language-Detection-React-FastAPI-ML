@@ -1,32 +1,17 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Menu, X, Home, LogIn, UserPlus, MessageSquare, Video } from 'lucide-react';
+import { Menu, X, Home, MessageSquare, Video } from 'lucide-react';
 import { useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
 import { ROUTES, APP_NAME } from '../../utils/constants';
-import Button from '../ui/Button';
+
+const navLinks = [
+    { to: ROUTES.HOME, label: 'Home', icon: Home },
+    { to: ROUTES.DETECTION, label: 'Detection', icon: Video },
+    { to: ROUTES.FEEDBACK, label: 'Feedback', icon: MessageSquare },
+];
 
 const Navbar = () => {
     const [isOpen, setIsOpen] = useState(false);
-    const { isAuthenticated, logout } = useAuth();
-    const navigate = useNavigate();
-
-    const handleLogout = () => {
-        logout();
-        navigate(ROUTES.HOME);
-    };
-
-    const navLinks = [
-        { to: ROUTES.HOME, label: 'Home', icon: Home },
-        ...(isAuthenticated()
-            ? [{ to: ROUTES.DETECTION, label: 'Detection', icon: Video }]
-            : [
-                { to: ROUTES.LOGIN, label: 'Login', icon: LogIn },
-                { to: ROUTES.REGISTER, label: 'Register', icon: UserPlus },
-            ]
-        ),
-        { to: ROUTES.FEEDBACK, label: 'Feedback', icon: MessageSquare },
-    ];
 
     return (
         <motion.nav
@@ -58,17 +43,13 @@ const Navbar = () => {
                                 <span>{label}</span>
                             </Link>
                         ))}
-                        {isAuthenticated() && (
-                            <Button onClick={handleLogout} size="sm" variant="outline">
-                                Logout
-                            </Button>
-                        )}
                     </div>
 
                     {/* Mobile menu button */}
                     <button
                         onClick={() => setIsOpen(!isOpen)}
                         className="md:hidden text-white p-2"
+                        aria-label="Toggle navigation"
                     >
                         {isOpen ? <X size={24} /> : <Menu size={24} />}
                     </button>
@@ -95,11 +76,6 @@ const Navbar = () => {
                                 <span>{label}</span>
                             </Link>
                         ))}
-                        {isAuthenticated() && (
-                            <Button onClick={handleLogout} size="sm" variant="outline" className="w-full">
-                                Logout
-                            </Button>
-                        )}
                     </div>
                 </motion.div>
             )}

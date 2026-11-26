@@ -1,0 +1,24 @@
+# Render Blueprint for the SignSpeak AI FastAPI backend.
+# Dashboard alternative: create a Web Service manually with these settings.
+services:
+  - type: web
+    name: signspeak-ai-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    # MediaPipe + PyTorch need more than the 512 MB free instance.
+    plan: starter
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: ENVIRONMENT
+        value: production
+      - key: ASL_DEVICE
+        value: cpu
+      - key: MAX_CONCURRENT_SESSIONS
+        value: 4
+      # Set this in the Render dashboard to your Vercel URL.
+      - key: CORS_ORIGINS
+        sync: false

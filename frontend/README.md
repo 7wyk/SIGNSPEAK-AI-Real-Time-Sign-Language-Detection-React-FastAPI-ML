@@ -1,156 +1,69 @@
-# SignSpeak AI - Frontend
+# SignSpeak AI — Frontend
 
-Modern, production-ready React frontend for SignSpeak AI - Real-time Sign Language Translation System.
+React 18 + Vite frontend for real-time 250-class ASL recognition. It captures the
+webcam locally, streams JPEG frames to the FastAPI backend over a WebSocket and
+renders predictions, sentence accumulation, multilingual translation and
+text-to-speech.
 
-## 🚀 Tech Stack
+## Stack
 
-- **React 18** - UI library
-- **Vite** - Build tool and dev server
-- **Tailwind CSS** - Utility-first CSS framework
-- **Framer Motion** - Animation library
-- **React Router** - Client-side routing
-- **Axios** - HTTP client
-- **React Hot Toast** - Toast notifications
-- **Lucide React** - Icon library
+React 18 · Vite · Tailwind CSS · Framer Motion · React Router · Axios ·
+React Hot Toast · Lucide React
 
-## 📦 Installation
+## Run
 
 ```bash
-# Install dependencies
 npm install
-
-# Start development server
-npm run dev
-
-# Build for production
-npm run build
-
-# Preview production build
+npm run dev       # http://localhost:3000
+npm run build     # -> dist/
 npm run preview
 ```
 
-## 🔧 Configuration
+## Configuration
 
-### Environment Variables
-
-Create a `.env` file in the frontend directory:
+`.env` (see `.env.example`):
 
 ```env
-VITE_API_BASE_URL=http://localhost:5000
+VITE_API_BASE_URL=http://localhost:8000
 VITE_APP_NAME=SignSpeak AI
+# optional: VITE_WS_BASE_URL=wss://your-backend.onrender.com
 ```
 
-### Backend Integration
+## Pages
 
-The frontend expects the Flask backend to be running on `http://localhost:5000`. Make sure the backend is started before using the detection features.
+1. **Landing** — hero, features and how-it-works with scroll-triggered animations.
+2. **Detection** — browser webcam preview, start/stop, live sign + confidence,
+   top-5 predictions, recognized-text editor and translation.
+3. **Feedback** — public feedback form.
 
-## 🎨 Design Features
+No login or registration: every page is public.
 
-- **Glassmorphism UI** - Frosted glass effects with backdrop blur
-- **Dark Theme** - Modern dark color scheme with warm accents
-- **Gradient Accents** - Orange/coral gradient for CTAs and highlights
-- **Smooth Animations** - Framer Motion for page transitions and micro-interactions
-- **Responsive Design** - Mobile-first approach with breakpoints for all devices
-- **Animated Background** - Floating orbs and grid overlay
+## Design
 
-## 📱 Pages
+Glassmorphism cards, dark theme, orange/coral gradients, animated background and
+Framer Motion micro-interactions. New scroll animations use `whileInView` with
+`once: true`, and all motion is disabled when the user prefers reduced motion.
 
-1. **Landing** - Hero section, features, how it works
-2. **Login** - JWT authentication
-3. **Register** - User registration with validation
-4. **Detection** (Protected) - Real-time sign language detection dashboard
-5. **Feedback** - User feedback submission
+## Detection flow
 
-## 🔐 Authentication
+`hooks/useDetectionSocket.js`:
 
-- JWT token-based authentication
-- Tokens stored in localStorage
-- Protected routes redirect to login
-- Auto-logout on token expiration
+1. `getUserMedia` → `<video>` preview (displayed mirrored via CSS).
+2. `POST /detection/session` → single-use ticket.
+3. WebSocket `/ws/detection?ticket=…`.
+4. Canvas frame capture every 70 ms → `socket.send(blob)`.
+5. Server events update the sign, top-5 list, sentence and buffer progress.
+6. **Stop** closes the socket and releases the camera tracks.
 
-## 🎯 Key Features
+## API usage
 
-### Real-Time Detection
-- Live webcam feed streaming
-- Prediction polling every 100ms
-- Animated prediction updates
-- Text-to-speech for predictions
+* `POST /detection/session`
+* `WS /ws/detection`
+* `POST /translate` `{ text, language }`
+* `POST /feedback` `{ feedback }`
+* `GET /health`
 
-### Translation
-- Support for Hindi, Kannada, Malayalam
-- Google Translate API integration
-- Audio playback of translations
+## Deploy (Vercel)
 
-### UI/UX
-- Smooth page transitions
-- Loading states and skeletons
-- Error handling with toast notifications
-- Hover effects and micro-interactions
-
-## 📂 Project Structure
-
-```
-src/
-├── components/
-│   ├── ui/              # Reusable UI components
-│   ├── layout/          # Layout components
-│   ├── AnimatedBackground.jsx
-│   └── ProtectedRoute.jsx
-├── pages/               # Page components
-├── hooks/               # Custom React hooks
-├── services/            # API service layer
-├── context/             # React context providers
-├── utils/               # Constants and utilities
-├── App.jsx              # Main app component
-├── main.jsx             # Entry point
-└── index.css            # Global styles
-```
-
-## 🚀 Deployment
-
-### Vercel
-
-```bash
-# Install Vercel CLI
-npm i -g vercel
-
-# Deploy
-vercel
-```
-
-### Render / Railway
-
-1. Connect your GitHub repository
-2. Set build command: `npm run build`
-3. Set publish directory: `dist`
-4. Add environment variables
-
-## 🔗 API Endpoints
-
-The frontend connects to these backend endpoints:
-
-- `POST /register` - User registration
-- `POST /login` - User authentication
-- `POST /start_detection` - Start webcam detection
-- `POST /stop_detection` - Stop detection
-- `GET /video_feed` - MJPEG video stream
-- `GET /get_prediction` - Get current prediction
-- `POST /translate` - Translate text
-- `POST /feedback` - Submit feedback
-
-## 🎨 Color Palette
-
-```css
-Primary: #ff6b4a (Orange/Coral)
-Dark: #0a0a0a - #2d1515
-Background: Gradient with animated orbs
-Text: #ffffff with opacity variants
-```
-
-## 📝 License
-
-MIT
-
----
-
-**Built with ❤️ for the deaf and hard-of-hearing community**
+Root directory `frontend`, build `npm run build`, output `dist`, and set
+`VITE_API_BASE_URL` to the Render backend URL. See `DEPLOYMENT.md`.

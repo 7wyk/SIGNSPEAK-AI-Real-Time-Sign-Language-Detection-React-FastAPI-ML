@@ -1,8 +1,10 @@
 """
-SignSpeak AI - FastAPI Backend
-Real-time sign language detection and translation API.
+SignSpeak AI - FastAPI backend.
 
-Migrated from Flask to FastAPI.
+250-class ASL recognition with a pretrained Transformer. The browser captures webcam
+frames and streams them over a WebSocket; the backend extracts MediaPipe landmarks,
+runs the model and streams back stable predictions. There is no authentication, no
+server-side webcam and no user database.
 """
 
 import logging
@@ -12,9 +14,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routes import auth, detection, translation, feedback
+from .ml.asl_transformer import inference
+from .routes import detection, feedback, translation
+from .schemas import HealthResponse
+from .services import translation_service
 
-# Configure logging
+VERSION = "3.0.0"
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -24,64 +30,79 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan: startup and shutdown events."""
-    # Startup
-    logger.info("SignSpeak AI backend starting up")
+    """Load the Transformer checkpoint once, at startup."""
+    import asyncio
+
+    logger.info("SignSpeak AI backend starting (version %s)", VERSION)
     logger.info("CORS origins: %s", settings.cors_origins_list)
-    logger.info("Camera resolution: %dx%d", settings.CAMERA_WIDTH, settings.CAMERA_HEIGHT)
+    logger.info("Model dir: %s", settings.ASL_MODEL_DIR)
+    logger.info("MediaPipe dir: %s", settings.MEDIAPIPE_MODEL_DIR)
+
+    try:
+        await asyncio.to_thread(inference.get_engine)
+        logger.info("ASL Transformer ready")
+    except Exception:
+        # The API still starts so /health can report the failure instead of the
+        # whole service crashing on a missing asset.
+        logger.exception("Failed to load the ASL Transformer checkpoint")
 
     yield
 
-    # Shutdown: ensure camera and workers are cleaned up
     logger.info("SignSpeak AI backend shutting down")
-    from .services import detection_service
-
-    detection_service.stop_camera()
-    logger.info("Shutdown complete")
+    await translation_service.close_client()
 
 
-# Create FastAPI application
 app = FastAPI(
-    title="SignSpeak AI",
+    title=settings.APP_NAME,
     description=(
-        "Real-time sign language detection and translation API. "
-        "Uses MediaPipe Holistic for hand tracking and a scikit-learn classifier "
-        "for gesture recognition. Supports translation to Hindi, Kannada, and Malayalam."
+        "Real-time 250-class ASL sign recognition and multilingual translation. "
+        "The browser captures webcam frames; the backend runs MediaPipe landmark "
+        "extraction and a pretrained Transformer. Public API - no authentication."
     ),
-    version="2.0.0",
+    version=VERSION,
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
 )
 
-# CORS middleware - configured from environment variables
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
 )
 
-# Include routers
-app.include_router(auth.router)
 app.include_router(detection.router)
 app.include_router(translation.router)
 app.include_router(feedback.router)
 
 
-@app.get(
-    "/",
-    summary="API root",
-    description="Returns basic API information and status.",
-    tags=["General"],
-)
+@app.get("/", summary="API root", tags=["General"])
 async def root():
-    """API root endpoint - returns service information."""
     return {
         "message": "SignSpeak AI API",
-        "version": "2.0.0",
+        "version": VERSION,
         "framework": "FastAPI",
         "docs": "/docs",
-        "redoc": "/redoc",
+        "health": "/health",
     }
+
+
+@app.get(
+    "/health",
+    response_model=HealthResponse,
+    summary="Health check",
+    description="Reports service status, whether the model is loaded and session usage.",
+    tags=["General"],
+)
+async def health():
+    engine = inference._engine  # noqa: SLF001 - read-only status probe
+    return HealthResponse(
+        status="ok",
+        model_loaded=inference.is_loaded(),
+        classes=engine.config.n_classes if engine is not None else 0,
+        seq_len=engine.seq_len if engine is not None else 0,
+        active_sessions=detection.registry.active,
+        version=VERSION,
+    )

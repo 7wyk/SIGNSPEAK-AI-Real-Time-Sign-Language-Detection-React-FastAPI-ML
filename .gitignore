@@ -1,28 +1,36 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 venv/
 myenv/
 backend/venv/
+.pytest_cache/
+*.egg-info/
+
+# Environment files (never commit secrets)
 .env
+.env.local
+.env.production
 backend/.env
-*.task
 
 # Node / React
 node_modules/
-npm-debug.log
+npm-debug.log*
 yarn.lock
-package-lock.json
 
-# Build
+# Build output
 build/
 dist/
+frontend/dist/
 
 # IDE
 .vscode/
 .idea/
 
-# Python virtual environments
-venv/
-myenv/
+# Runtime data
+backend/feedback.json
+backend/legacy/*.bak
 
+# NOTE: MediaPipe *.task files under backend/mediapipe/ and the ASL checkpoint
+# under backend/app/ml/asl_transformer/ MUST be committed - the deployed backend
+# loads them at startup. Do not add "*.task" or "*.pth" here.
