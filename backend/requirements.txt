@@ -13,7 +13,7 @@ python-multipart==0.0.9
 
 # --- ML / CV ---
 # torch 2.5.1+cpu: CPU inference only, matches the pretrained checkpoint.
-torch==2.5.1+cpu
+torch==2.9.0    
 numpy==1.26.4
 mediapipe==0.10.35
 # Headless OpenCV is required on servers (no libGL/X11 in container images).
